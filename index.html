@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="hi-Latn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Menu</title><link rel="stylesheet" href="style.css"></head><body><main>
+<h2 id="title"></h2><div id="msg" role="status"></div><div id="app">Load ho raha hai…</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const list=it=>it.map(x=>+x.qty+" × "+esc(x.name)).join(", ");
+const say=x=>$("msg").textContent=x;
+const code=new URLSearchParams(location.search).get("t");
+let db,menu=[],cart={},view=null,bill=false,busy=false;
+function draw(){
+ if(!view){$("app").textContent="Table ka NFC card tap karke dobara kholo.";return}
+ $("title").textContent=CAFE_NAME+" · Table "+view.table;
+ const sel=menu.filter(m=>cart[m.id]),sum=sel.reduce((a,m)=>a+m.price*cart[m.id],0);
+ let h=menu.map(m=>`<div class="box row"><div>${esc(m.name)}<br><small>₹${+m.price}</small></div><div class="row"><button data-a="m" data-i="${+m.id}">−</button>${cart[m.id]||0}<button data-a="p" data-i="${+m.id}">+</button></div></div>`).join("");
+ h+=`<div class="row"><button class="go" data-a="order" ${sel.length&&!busy?"":"disabled"}>Order bhejo ₹${sum}</button></div><div class="row"><button data-a="call">🔔 Waiter bulao</button><button data-a="bill">🧾 Bill dekho</button></div>`;
+ const name={new:"Staff ko bheja",accepted:"Accepted",served:"Served",rejected:"Cancel ho gaya"};
+ h+=view.orders.map(o=>`<div class="box">${list(o.items)}<br><b>${name[o.status]}</b></div>`).join("");
+ if(bill){const ok=view.orders.filter(o=>o.status=="accepted"||o.status=="served");h+=`<div class="box"><b>Bill: ₹${ok.reduce((a,o)=>a+o.total,0)}</b>${ok.map(o=>`<div class="row"><span>${list(o.items)}</span><span>₹${+o.total}</span></div>`).join("")}<small>Sirf accept hue order. Payment counter pe karein.</small></div>`}
+ $("app").innerHTML=h;
+}
+async function load(){
+ if(!code)return draw();
+ const [a,b]=await Promise.all([db.from("menu").select("*").eq("available",true).order("id"),db.rpc("table_view",{p_code:code})]);
+ if(a.error||b.error){say("Internet check karo");return}
+ menu=a.data;view=b.data;draw();
+}
+document.addEventListener("click",async e=>{
+ const el=e.target.closest("button");if(!el)return;
+ const a=el.dataset.a,i=+el.dataset.i;say("");
+ if(a=="p")cart[i]=Math.min(20,(cart[i]||0)+1);
+ if(a=="m")cart[i]=Math.max(0,(cart[i]||0)-1);
+ if(a=="bill")bill=!bill;
+ if(a=="call"){const{error}=await db.rpc("call_waiter",{p_code:code});say(error?"Nahi gaya, dobara try karo":"Waiter ko bula liya ✅")}
+ if(a=="order"&&!busy){busy=true;draw();
+  const{error}=await db.rpc("place_order",{p_code:code,p_items:Object.entries(cart).filter(x=>x[1]).map(([id,qty])=>({id:+id,qty}))});
+  busy=false;if(error)say(error.message);else{cart={};say("Order chala gaya ✅");await load()}}
+ draw();
+});
+try{db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);load();setInterval(load,5000)}catch(e){$("app").textContent="config.js mein Supabase URL aur key daalo."}
+</script></body></html>

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="hi-Latn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Staff</title><link rel="stylesheet" href="style.css"></head><body><main>
+<h2 id="title"></h2><div id="msg" role="status"></div><div id="app">Load ho raha hai…</div></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="config.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const list=it=>it.map(x=>+x.qty+" × "+esc(x.name)).join(", ");
+const say=x=>$("msg").textContent=x;
+let db,orders=[],calls=[],seen=null,ctx,logged=false;
+function beep(){try{const o=ctx.createOscillator();o.frequency.value=880;o.connect(ctx.destination);o.start();o.stop(ctx.currentTime+.4)}catch(e){}}
+function login(){logged=false;$("app").innerHTML='<form id="f"><input id="email" type="email" placeholder="Email" required><input id="pass" type="password" placeholder="Password" required><button class="go">Login</button></form>'}
+function draw(){
+ let h='<div class="row"><button data-a="sound">🔊 Sound chalu karo</button><button data-a="out">Logout</button></div>';
+ h+=calls.map(c=>`<div class="box row"><b>🔔 Table ${+c.table_no} bula rahi hai</b><button data-a="done" data-i="${+c.table_no}">Ho gaya</button></div>`).join("");
+ h+=orders.map(o=>`<div class="box"><b>Table ${+o.table_no}</b> · ${list(o.items)} · ₹${+o.total}<div class="row"><span>${esc(o.status)}</span><span>${o.status=="new"?`<button data-a="rejected" data-i="${+o.id}">Reject</button> <button class="go" data-a="accepted" data-i="${+o.id}">Accept</button>`:o.status=="accepted"?`<button class="go" data-a="served" data-i="${+o.id}">Served</button>`:""}</span></div></div>`).join("");
+ h+=[...new Set(orders.map(o=>o.table_no))].map(t=>`<div class="row"><button data-a="paid" data-i="${+t}">Table ${+t}: payment mil gaya</button></div>`).join("");
+ if(!orders.length&&!calls.length)h+='<div class="box">Abhi koi order nahi.</div>';
+ $("app").innerHTML=h;
+}
+async function load(){
+ if(!logged)return;
+ const [a,b]=await Promise.all([db.from("orders").select("*").in("status",["new","accepted","served"]).order("id"),db.from("calls").select("*")]);
+ if(a.error||b.error){say("Load nahi hua, internet check karo");return}
+ orders=a.data;calls=b.data;
+ const k=[...orders.map(o=>"o"+o.id),...calls.map(c=>"c"+c.created_at)];
+ if(seen&&k.some(x=>!seen.includes(x)))beep();seen=k;draw();
+}
+async function start(){
+ const{data}=await db.auth.getSession();if(!data.session)return login();
+ const{data:ok}=await db.rpc("is_staff");
+ if(!ok){await db.auth.signOut();say("Yeh account staff list mein nahi hai");return login()}
+ logged=true;load();
+}
+document.addEventListener("submit",async e=>{e.preventDefault();
+ const{error}=await db.auth.signInWithPassword({email:$("email").value,password:$("pass").value});
+ if(error)say("Email ya password galat");else{say("");start()}});
+document.addEventListener("click",async e=>{
+ const el=e.target.closest("button[data-a]");if(!el)return;
+ const a=el.dataset.a,i=+el.dataset.i;say("");
+ if(a=="sound"){ctx=ctx||new AudioContext();ctx.resume();beep();return}
+ if(a=="out"){await db.auth.signOut();seen=null;return login()}
+ let r;
+ if(a=="done")r=await db.from("calls").delete().eq("table_no",i);
+ else if(a=="paid"){
+  if(orders.some(o=>o.table_no==i&&o.status!="served"))return say("Pehle saare order serve ya reject karo");
+  r=await db.from("orders").update({status:"paid"}).eq("table_no",i).eq("status","served");
+ }else r=await db.from("orders").update({status:a}).eq("id",i);
+ if(r.error)say("Save nahi hua");load();
+});
+$("title").textContent=CAFE_NAME+" · Staff";
+try{db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);start();setInterval(load,4000)}catch(e){$("app").textContent="config.js mein Supabase URL aur key daalo."}
+</script></body></html>
